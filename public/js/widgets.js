@@ -106,30 +106,46 @@ function windDial() {
 /** history chart for a store key. "Live" = the last 30 min held in this page; 24 h / 7 d / 30 d come from the bridge's stored history.
  *  The time axis always spans the whole period chosen (ending now), so a chart with little data only fills part of it.
  *  Options: o.thr() alarm thresholds [{ v, lvl, label }] drawn as dashed lines (o.fit forces them into view); o.zero starts the
- *  scale at 0; o.max fixes the top (e.g. 100 for %); o.invert draws larger values lower (depth); o.unit for the hover readout. */
-const RANGES = [['live', 'Live'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d']];
-const RANGE_MS = { live: 30 * 60000, '24h': 24 * 3600000, '7d': 7 * 24 * 3600000, '30d': 30 * 24 * 3600000 };
-const RANGE_GAP = { live: 60000, '24h': 5 * 60000, '7d': 40 * 60000, '30d': 40 * 60000 };   // longer than this without a sample: break the line
-const fmtAxisTime = (t, spanMs) => (spanMs > 36 * 3600000 ? new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }));
-const fmtPointTime = (t, spanMs) => new Date(t).toLocaleString([], spanMs > 36 * 3600000 ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false } : { hour: '2-digit', minute: '2-digit', second: spanMs <= RANGE_MS.live ? '2-digit' : undefined, hour12: false });
-function rangeChips(onPick) {
+ *  scale at 0; o.max fixes the top (e.g. 100 for %); o.invert draws larger values lower (depth); o.unit and o.label for the hover
+ *  readout and the CSV download; o.range the period shown first, and o.onRange(range) is told when the viewer picks another. */
+const RANGES = [['live', 'Live'], ['24h', '24 h'], ['7d', '7 d'], ['30d', '30 d'], ['90d', '90 d']];
+const RANGE_MS = { live: 30 * 60000, '24h': 24 * 3600000, '7d': 7 * 24 * 3600000, '30d': 30 * 24 * 3600000, '90d': 90 * 24 * 3600000 };
+const RANGE_GAP = { live: 60000, '24h': 5 * 60000, '7d': 40 * 60000, '30d': 40 * 60000, '90d': 3 * 3600000 };   // longer than this without a sample: break the line
+const hm = { hour: '2-digit', minute: '2-digit', hour12: false };
+/** the label at the start of the time axis: a time for Live, the day and time for 24 h (it is yesterday), the date beyond */
+const fmtAxisTime = (t, range) => (range === 'live' ? new Date(t).toLocaleTimeString([], hm)
+  : range === '24h' ? new Date(t).toLocaleString([], { weekday: 'short', ...hm }) : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }));
+const fmtPointTime = (t, range) => new Date(t).toLocaleString([], range === 'live' ? { ...hm, second: '2-digit' } : range === '24h' ? { weekday: 'short', ...hm } : { day: 'numeric', month: 'short', ...hm });
+function rangeChips(onPick, initial = 'live') {
   const el = h('div', 'ranges');
-  const pick = (r) => { for (const b of el.children) b.setAttribute('aria-pressed', b.dataset.r === r); onPick(r); };
+  const mark = (r) => { for (const b of el.children) b.setAttribute('aria-pressed', b.dataset.r === r); };
+  const pick = (r) => { mark(r); onPick(r); };
   RANGES.forEach(([r, label]) => el.append(h('button', { type: 'button', 'data-r': r, text: label, onclick: () => pick(r) })));
-  el.firstChild.setAttribute('aria-pressed', 'true');
+  mark(standalone ? 'live' : initial);
   if (standalone) el.hidden = true;     // stored history needs the bridge
   return el;
 }
+const livePrefill = new Map();   // key -> when this page last filled Live from Cassini's stored readings
 function spark(key, show = (v) => v, digits = 1, o = {}) {
   const line = s('path', 'line'), area = s('path', 'area'), thrG = s('g'), hi = h('span', 'hi'), lo = h('span', 'lo'), msg = h('span', 'span'), thrL = h('div', 'thr-labels');
   const t0l = h('span', 'axis-t'), t1l = h('span', 'axis-t');
   const cursor = h('div', { class: 'spark-cursor', hidden: '' }), dot = h('div', { class: 'spark-dot', hidden: '' }), tip = h('div', { class: 'spark-tip', hidden: '', role: 'status' });
   const svg = s('svg', { viewBox: '0 0 300 80', preserveAspectRatio: 'none' }, area, thrG, line);
-  let range = 'live', hist = null, fetchedAt = 0, sig = '', view = null, hoverX = null;
-  const chips = rangeChips((r) => { range = r; hist = null; fetchedAt = 0; sig = ''; });
+  let range = standalone ? 'live' : RANGE_MS[o.range] ? o.range : 'live', hist = null, fetchedAt = 0, sig = '', view = null, hoverX = null;
+  const chips = rangeChips((r) => { range = r; hist = null; fetchedAt = 0; sig = ''; if (o.onRange) o.onRange(r); }, range);
+  const unitOf = () => (typeof o.unit === 'function' ? o.unit() : o.unit) || '';
+  const unitTxt = () => (unitOf() ? ' ' + unitOf() : '');
+  // download what the chart shows as a CSV file (local time, value in the units shown)
+  const dl = h('button', { type: 'button', class: 'spark-dl', title: 'Download as CSV', 'aria-label': 'Download this graph\'s data as a CSV file', onclick: () => {
+    if (!view || !view.a.length) return toast('There is no data in this period to download yet.', 'info', 4000);
+    const pad = (x) => String(x).padStart(2, '0'), ts = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+    const name = String((typeof o.label === 'function' ? o.label() : o.label) || key).replace(/"/g, "'");
+    const rows = [`Time,"${name}${unitOf() ? ` (${unitOf()})` : ''}"`, ...view.a.map((p) => `${ts(p.t)},${f(show(p.v), digits)}`)];
+    const a = h('a', { href: URL.createObjectURL(new Blob(['﻿' + rows.join('\r\n')], { type: 'text/csv' })), download: `${name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'cassini'}-${range}-${ts(Date.now()).slice(0, 16).replace(/[ :]/g, '-')}.csv` });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  } }, s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, s('path', { d: 'M12 4v11m0 0-4-4m4 4 4-4M5 20h14' })));
   const plot = h('div', 'spark-plot', svg, thrL, hi, lo, msg, cursor, dot, tip);
-  const el = h('div', 'spark', plot, h('div', 'spark-axis', t0l, chips, t1l));
-  const unitTxt = () => { const u = typeof o.unit === 'function' ? o.unit() : o.unit; return u ? ' ' + u : ''; };
+  const el = h('div', 'spark', plot, h('div', 'spark-axis', t0l, chips, h('span', 'axis-end', t1l, dl)));
   // hover (mouse) or tap / drag (touch): show the reading nearest that time
   const readout = () => {
     if (hoverX == null || !view || !view.a.length) { cursor.hidden = dot.hidden = tip.hidden = true; return; }
@@ -139,7 +155,7 @@ function spark(key, show = (v) => v, digits = 1, o = {}) {
     if (!best || bd > (view.t1 - view.t0) / 20) { cursor.hidden = dot.hidden = tip.hidden = true; return; }   // nothing recorded near there
     const x = ((best.t - view.t0) / (view.t1 - view.t0)) * W, yPct = (view.y(best.v) / 80) * 100;
     cursor.style.left = dot.style.left = `${x}px`; dot.style.top = `${yPct}%`;
-    tip.textContent = `${fmtPointTime(best.t, view.t1 - view.t0)} · ${f(show(best.v), digits)}${unitTxt()}`;
+    tip.textContent = `${fmtPointTime(best.t, range)} · ${f(show(best.v), digits)}${unitTxt()}`;
     tip.style.left = `${x}px`; tip.classList.toggle('flip', x > W * 0.6);
     cursor.hidden = dot.hidden = tip.hidden = false;
   };
@@ -147,6 +163,14 @@ function spark(key, show = (v) => v, digits = 1, o = {}) {
   plot.addEventListener('pointerdown', (e) => { hoverX = e.clientX - svg.getBoundingClientRect().left; readout(); });
   plot.addEventListener('pointerleave', () => { hoverX = null; readout(); });
   reg(() => {
+    // Live holds what this page has seen; on first use, fill in the last 30 minutes Cassini has stored, so it starts complete
+    if (range === 'live' && !standalone && !(livePrefill.get(key) >= wipedAt)) {
+      livePrefill.set(key, Date.now());
+      fetch(`/api/history?key=${encodeURIComponent(key)}&range=live`).then((x) => x.json()).then((j) => {
+        const old = (j.points || []).map(([t, v]) => ({ t, v })), cur = H[key] || [], first = cur.length ? cur[0].t : Infinity;
+        H[key] = old.filter((p) => p.t < first).concat(cur).slice(-900); sig = '';
+      }).catch(() => {});
+    }
     if (range !== 'live' && (Date.now() - fetchedAt > 60000 || fetchedAt < wipedAt)) {
       fetchedAt = Date.now(); const r = range;
       fetch(`/api/history?key=${encodeURIComponent(key)}&range=${r}`).then((x) => x.json()).then((j) => { if (range === r) { hist = (j.points || []).map(([t, v]) => ({ t, v })); sig = ''; } }).catch(() => { if (range === r) { hist = []; sig = ''; } });
@@ -155,7 +179,7 @@ function spark(key, show = (v) => v, digits = 1, o = {}) {
     const now = Date.now(), t1 = now, t0 = now - RANGE_MS[range], minute = Math.floor(now / 60000);
     const sg = `${range}|${a ? a.length : -1}|${a && a.length ? a[a.length - 1].t : 0}|${ths.map((x) => x.v).join()}|${range === 'live' ? Math.floor(now / 5000) : minute}`;
     if (sg === sig) return; sig = sg;
-    t0l.textContent = fmtAxisTime(t0, t1 - t0); t1l.textContent = 'now';
+    t0l.textContent = fmtAxisTime(t0, range); t1l.textContent = 'now';
     const blank = (text) => { view = null; readout(); line.setAttribute('d', ''); area.setAttribute('d', ''); thrG.replaceChildren(); thrL.replaceChildren(); hi.textContent = lo.textContent = ''; msg.textContent = text; };
     if (!a) return blank('Loading…');
     const pts0 = a.filter((p) => p.t >= t0);
@@ -179,7 +203,7 @@ function spark(key, show = (v) => v, digits = 1, o = {}) {
     area.setAttribute('d', runs.filter((r) => r.length > 1).map((r) => `M${X(r[0].t).toFixed(1)} ${base}L${r.map((p) => `${X(p.t).toFixed(1)} ${y(p.v).toFixed(1)}`).join('L')}L${X(r[r.length - 1].t).toFixed(1)} ${base}Z`).join(''));
     const shown = ths.filter((x) => x.v >= mn && x.v <= mx);
     thrG.replaceChildren(...shown.map((x) => s('path', { class: `thr-line s-${x.lvl}`, d: `M0 ${y(x.v).toFixed(1)}H300` })));
-    thrL.replaceChildren(...shown.map((x) => h('span', { class: `thr-label ${x.lvl}`, style: `top:${(y(x.v) / 80 * 100).toFixed(1)}%`, text: `${x.label} ${f(show(x.v), digits)}` })));
+    thrL.replaceChildren(...shown.map((x) => h('span', { class: `thr-label ${x.lvl}`, style: `top:${(y(x.v) / 80 * 100).toFixed(1)}%`, title: 'Alarm threshold - set on the Alarms page', text: `${x.label} alarm ${f(show(x.v), digits)}` })));
     hi.textContent = f(show(o.invert ? dMin : dMax), digits); lo.textContent = f(show(o.invert ? dMax : dMin), digits);
     view = { a: pts0, t0, t1, y }; readout();
   });

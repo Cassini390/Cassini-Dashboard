@@ -43,6 +43,7 @@ function show(id) {
   for (const k in pages) pages[k].el.hidden = k !== id;
   for (const b of $('#tabs').querySelectorAll('[data-page]')) { if (b.dataset.page === id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   $('#pageTitle').textContent = PAGES[id][0];
+  document.body.dataset.page = id;   // shows that page's title-bar buttons (e.g. My Dashboard's "Edit layout")
   history.replaceState(null, '', '#' + id);
   render();
 }

@@ -235,6 +235,18 @@ svg text { font-family: var(--font-body); fill: var(--text); }
 .spark .hi { top: 0; } .spark .lo { bottom: 0; }
 .spark .span { position: absolute; left: 8px; bottom: 6px; font-size: 13.5px; color: var(--text-3); }
 .spark-axis { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; }
+.axis-end { display: inline-flex; align-items: center; gap: 4px; }
+.spark-dl { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--text-3); cursor: pointer; }
+.spark-dl:hover { background: var(--card-2); color: var(--text); }
+.spark-dl svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* title-bar buttons for the page being shown */
+.page-actions { display: none; }
+body[data-page="custom"] .page-actions { display: flex; gap: 8px; }
+/* short history panels: drop the big number before the graph or its period buttons get cut off */
+@container (max-height: 175px) { .panel-body > .big { display: none; } }
+.ranges button { white-space: nowrap; }
+@container (max-width: 260px) { .panel-body .axis-t:first-child { display: none; } }   /* very narrow: keep the period buttons, drop the start time */
+@container (max-width: 330px) { .panel-body .ranges button { padding: 3px 6px; font-size: 12.5px; min-height: 28px; } .panel-body .axis-t { min-width: 0; font-size: 12px; } }
 .axis-t { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; min-width: 38px; white-space: nowrap; }
 .axis-t:last-child { text-align: right; }
 .ranges { display: inline-flex; gap: 2px; justify-content: center; }
@@ -377,7 +389,8 @@ dialog#renamePanel { width: min(480px, calc(100vw - 24px)); }
 .panel-body .fill { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
 .panel-body > .chart { flex: 1; min-height: 0; }
 .panel-body > .chart .map, .panel-body > .chart canvas.track { height: 100%; }
-.panel-body > .spark { flex: 1; height: auto; min-height: 30px; }
+.panel-body > .spark { flex: 1; height: auto; min-height: 0; }
+.panel-body .spark-plot { min-height: 16px; }
 .panel-body > .meter { flex: none; }
 /* a single value sized to its panel; --len (the number of characters) shrinks long values to fit */
 .pv { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; align-items: baseline; justify-content: center; gap: .14em; font-size: min(58cqh, calc(118cqw / var(--len, 4))); line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }

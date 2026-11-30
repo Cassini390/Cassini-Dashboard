@@ -66,24 +66,27 @@ const PANELS = {
     reg(() => { const l = Math.max(4, m[1]().length + m[2]().length * 0.4); if (l !== len) { len = l; el.style.setProperty('--len', l.toFixed(1)); } });   // long values shrink to fit the panel
     return el;
   } },
-  history: { name: (a) => (HISTORY[a] || ['History'])[0], w: 4, h: 3, build: (a) => { const d = HISTORY[a]; return d ? [big(() => f(d[2](d[5]()), 1), d[3], 'md'), spark(d[1], d[2], 1, { ...d[4], unit: d[3] })] : h('div', { class: 'empty', text: 'Unknown history' }); } },
-  khist: { name: (a) => histTitle(a), w: 4, h: 3, build: (a) => { const sp = histSpec(a); return [big(() => f(sp.show(get(a)), sp.digits), sp.unit, 'md'), spark(a, sp.show, sp.digits, { ...sp.o, unit: sp.unit })]; } },
+  history: { name: (a) => (HISTORY[a] || ['History'])[0], w: 4, h: 3, build: (a, p) => { const d = HISTORY[a]; return d ? [big(() => f(d[2](d[5]()), 1), d[3], 'md'), spark(d[1], d[2], 1, { ...d[4], unit: d[3], label: d[0].replace(/ history$/, ''), ...panelRange(p) })] : h('div', { class: 'empty', text: 'Unknown history' }); } },
+  khist: { name: (a) => histTitle(a), w: 4, h: 3, build: (a, p) => { const sp = histSpec(a); return [big(() => f(sp.show(get(a)), sp.digits), sp.unit, 'md'), spark(a, sp.show, sp.digits, { ...sp.o, unit: sp.unit, label: () => histTitle(a).replace(/ history$/, ''), ...panelRange(p) })]; } },
+  kval: { name: (a) => histTitle(a).replace(/ history$/, ''), w: 3, h: 2, build: (a) => { const sp = histSpec(a); return h('div', 'pv', t('pv-num', () => f(sp.show(get(a)), sp.digits)), t('pv-unit', sp.unit)); } },
   engRpm: { name: (a) => `RPM · ${engName(a, ids('eng'))}`, w: 3, h: 3, build: (a) => rpmGauge(a) },
   engCool: { name: (a) => `Coolant · ${engName(a, ids('eng'))}`, w: 3, h: 3, build: (a) => coolGauge(a) },
   engOil: { name: (a) => `Oil pressure · ${engName(a, ids('eng'))}`, w: 3, h: 3, build: (a) => oilGauge(a) },
-  batV: { name: (a) => `${batName(a)} voltage`, w: 3, h: 3, build: (a) => batGauge(a) },
+  batV: { name: (a) => `${batName(a)} · voltage gauge`, w: 3, h: 3, build: (a) => batGauge(a) },
   tank: { name: (a) => tankName(a, ids('tank')), w: 3, h: 2, build: (a) => {
     const bar = h('i', tankClass(+a.split('-')[0]));
     reg(() => { bar.style.width = `${clamp(get(`tank.${a}.level`) ?? 0, 0, 100)}%`; });
     return [h('div', 'pv', t('pv-num', () => f(get(`tank.${a}.level`), 0)), h('span', { class: 'pv-unit', text: '%' })), h('div', 'meter', bar)];
   } },
 };
+/** a history panel's period: the one chosen while editing the layout is saved with it and used whenever the dashboard opens */
+const panelRange = (p) => (p ? { range: p.range, onRange: (r) => { if (editMode) { if (r === 'live') delete p.range; else p.range = r; saveSettings(); } } } : {});
 const DEFAULT_PANELS = [['compass'], ['map'], ['wind'], ['value', 'sog'], ['value', 'depth'], ['value', 'tws'], ['value', 'cog'], ['engines'], ['tanks'], ['alarms']];
 const newPanel = (type, arg) => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, arg, w: PANELS[type].w * 2, h: PANELS[type].h * 2 });
 const COLS = 24, MIN_W = 4, MIN_H = 2, MAX_H = 20;
 /** the engine, battery or tank a panel shows, if any: { key: 'bat.0', what: 'battery', def: 'Battery 1' } */
 function panelSubject(p) {
-  const k = p.type === 'khist' ? String(p.arg).split('.').slice(0, 2).join('.') : { engRpm: 'eng', engCool: 'eng', engOil: 'eng', batV: 'bat', tank: 'tank' }[p.type] ? `${{ engRpm: 'eng', engCool: 'eng', engOil: 'eng', batV: 'bat', tank: 'tank' }[p.type]}.${p.arg}` : null;
+  const k = p.type === 'khist' || p.type === 'kval' ? String(p.arg).split('.').slice(0, 2).join('.') : { engRpm: 'eng', engCool: 'eng', engOil: 'eng', batV: 'bat', tank: 'tank' }[p.type] ? `${{ engRpm: 'eng', engCool: 'eng', engOil: 'eng', batV: 'bat', tank: 'tank' }[p.type]}.${p.arg}` : null;
   if (!k) return null;
   const [kind, id] = k.split('.');
   if (kind === 'eng') return { key: k, what: 'engine', def: defEngName(id, ids('eng')) };
@@ -116,7 +119,7 @@ function panelCatalogue() {
     Environment: [['temps']], System: [['alarms']], 'Single values': Object.keys(METRICS).map((k) => ['value', k]), 'History graphs': Object.keys(HISTORY).map((k) => ['history', k]) };
   g.Wind.push(...['aws', 'awa', 'tws', 'twa', 'twd'].map((k) => ['value', k]));
   for (const id of ids('eng')) g.Engines.push(['engRpm', id], ['engCool', id], ['engOil', id], ['khist', `eng.${id}.rpm`], ['khist', `eng.${id}.coolT`]);
-  for (const id of ids('bat')) g.Electrical.push(['batV', id], ['khist', `bat.${id}.v`], ['khist', `bat.${id}.a`], ['khist', `bat.${id}.soc`]);
+  for (const id of ids('bat')) g.Electrical.push(['batV', id], ...['v', 'a', 'soc'].flatMap((fl) => [['kval', `bat.${id}.${fl}`], ['khist', `bat.${id}.${fl}`]]));
   for (const id of ids('tank')) g.Tanks.push(['tank', id], ['khist', `tank.${id}.level`]);
   g.Environment.push(...['airT', 'seaT', 'baro', 'hum'].map((k) => ['value', k]));
   return g;
@@ -192,7 +195,7 @@ function customPage() {
 
   for (const p of settings.panels) {
     const def = PANELS[p.type];
-    const built = def.build(p.arg), body = h('div', 'panel-body' + (def.list ? ' list' : ''));
+    const built = def.build(p.arg, p), body = h('div', 'panel-body' + (def.list ? ' list' : ''));
     body.append(...(built && built.controls ? [built.el] : [].concat(built)));
     const move = h('button', { class: 'p-btn p-move', type: 'button', title: 'Drag to move (or focus and use the arrow keys)', 'aria-label': 'Move panel: drag, or use the arrow keys', text: '⠿' });
     const grip = h('div', { class: 'p-resize', title: 'Drag to resize (or focus and use the arrow keys)', tabindex: 0, role: 'button', 'aria-label': 'Resize panel: drag, or use the arrow keys' });
@@ -272,12 +275,15 @@ function customPage() {
     grid.append(el);
   }
   if (!grid.children.length) grid.append(h('div', { class: 'empty dash-empty', text: 'This dashboard is empty. Choose "Edit layout", then "Add panel".' }));
+  const toggle = h('button', { class: 'btn sm' + (editMode ? ' primary' : ''), type: 'button', text: editMode ? 'Done' : 'Edit layout', onclick: () => { editMode = !editMode; buildPages(); } });
+  $('#pageActions').replaceChildren(...(editMode ? [] : [toggle]));
+  if (!editMode) return [grid];
   const bar = h('div', 'dash-bar',
     h('span', { class: 'hint', text: editMode ? (narrow() ? 'On a phone the panels are stacked: use ⠿ and the arrow keys, or a wider screen, to arrange them. ✕ removes a panel.'
       : 'Drag a panel by its title bar to move it, drag its bottom-right corner to resize, ✕ to remove. The layout is shared with every device.') : '' }),
     editMode ? h('button', { class: 'btn sm', type: 'button', text: 'Reset layout', onclick: () => { delete settings.panels; saveSettings(); buildPages(); } }) : null,
     editMode ? h('button', { class: 'btn sm', type: 'button', text: '+ Add panel', onclick: openAddPanel }) : null,
-    h('button', { class: 'btn sm' + (editMode ? ' primary' : ''), type: 'button', text: editMode ? 'Done' : 'Edit layout', onclick: () => { editMode = !editMode; buildPages(); } }));
+    toggle);
   return [bar, grid];
 }
 function openAddPanel() {

@@ -71,7 +71,7 @@ const histTitle = (key) => { const [p, id] = key.split('.'), sp = histSpec(key);
 /** a labelled history chart for a stored key */
 function chartBox(key, labelled = true) {
   const sp = histSpec(key);
-  return h('div', 'chart-box', labelled ? h('div', 'label', sp.label, ' ', t(null, () => fu(sp.show(get(key)), sp.digits, sp.unit()))) : null, spark(key, sp.show, sp.digits, { ...sp.o, unit: sp.unit }));
+  return h('div', 'chart-box', labelled ? h('div', 'label', sp.label, ' ', t(null, () => fu(sp.show(get(key)), sp.digits, sp.unit()))) : null, spark(key, sp.show, sp.digits, { ...sp.o, unit: sp.unit, label: () => histTitle(key).replace(/ history$/, '') }));
 }
 /** shows el only while there is something for key: a live value or recorded history (e.g. a battery monitor that reports current) */
 function optional(key, el) { el.hidden = true; reg(() => { const on = get(key) != null || !!(H[key] && H[key].length); if (el.hidden === on) el.hidden = !on; }); return el; }

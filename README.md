@@ -85,7 +85,7 @@ WebSocket separately; such a browser is moved over to Cassini's own connection t
 | Page | Contents |
 |---|---|
 | Overview | Compass, SOG, depth + history, wind, position, alerts, engines, batteries, tanks, environment |
-| My Dashboard | Your own layout: add any panels (instruments, chart, single values, gauges, history graphs, lists), drag a panel by its title bar to move it (panels in the way move down and gaps close up, with an outline showing where it will land), drag the corner to resize in half-steps, arrow keys on ⠿ or the corner for keyboard use, ✎ to retitle a panel or rename the engine, battery or tank it shows; shared by every device viewing the dashboard |
+| My Dashboard | Your own layout: add any panels (instruments, chart, single values, gauges, history graphs, lists), drag a panel by its title bar to move it (panels in the way move down and gaps close up, with an outline showing where it will land), drag the corner to resize in half-steps, arrow keys on ⠿ or the corner for keyboard use, ✎ to retitle a panel or rename the engine, battery or tank it shows; a history panel opens on the period picked for it while editing; "Edit layout" is in the title bar; shared by every device viewing the dashboard |
 | Navigation | AIS targets (list with range, bearing, CPA and time to CPA, and markers on the chart), heading/COG/ROT, own-ship track plot, GNSS quality, waypoint (DTW, BTW, XTE, VMG, ETA), roll/pitch/rudder, depth & speed history |
 | Engines | Per engine: RPM, coolant, oil pressure, load, fuel rate, alternator, boost, gearbox, hours, warning flags |
 | Power & Tanks | Per battery: voltage, current, power, SOC, temperature, time remaining, with voltage, current and state-of-charge history; tank levels; switch bank status |
@@ -105,10 +105,12 @@ WebSocket separately; such a browser is moved over to Cassini's own connection t
   before testing a new data stream. Settings, alarms and custom names are kept.
 - **Stored history:** the bridge decodes the stream itself and keeps depth, speed, wind, pressure,
   temperatures, battery, engine and tank values plus the vessel position in `history.json`: a sample
-  every 30 s for 24 hours and 10-minute averages for 30 days. Charts have Live (30 min) / 24 h / 7 d / 30 d
-  buttons; the time axis always covers the whole period ending now, so a short recording fills only the right-hand
-  part, and the line breaks where nothing was recorded. Hover over a chart (or tap it) to read the time and value.
-  Charts draw the matching alarm thresholds as dashed lines, and percentages use a 0-100 % scale. The Track
+  every 30 s for 24 hours, 10-minute averages for 30 days and hourly averages for 90 days. Charts have
+  Live (30 min) / 24 h / 7 d / 30 d / 90 d buttons; Live starts with the readings Cassini has stored, so it is complete
+  as soon as a page opens. The start of the time axis shows the day for 24 h (it is yesterday) and the date beyond; the time axis always covers the whole period ending now, so a short recording fills only the right-hand
+  part, and the line breaks where nothing was recorded. Hover over a chart (or tap it) to read the time and value, and use the download
+  icon to save what it shows as a CSV file.
+  Charts draw the matching alarm thresholds from the Alarms page as dashed lines (labelled e.g. "Low alarm 15"), and percentages use a 0-100 % scale. The Track
   history card loads the stored track and draws it on the chart. History is cleared when the data source changes.
 - **Map tiles:** the bridge fetches each map tile once and keeps it in `tile-cache/`, so areas you have
   already viewed keep working with no internet. Only viewed tiles are stored. Settings > Map tiles accepts another
