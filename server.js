@@ -233,6 +233,56 @@ function readBody(req, limit, cb) {
   req.on('end', () => { if (over) return; let v; try { v = JSON.parse(body); } catch { v = undefined; } cb(v); });
 }
 
+// ---------------------------------------------------------------- Start with Windows (Windows only)
+// Cassini can add itself to the programs Windows starts when this user signs in. It then runs with no window and nothing on
+// the taskbar: a copy of this program marked as a windowless application (Cassini-background.exe, next to the settings files)
+// is started instead. The dashboard's Settings switch this on and off and can stop Cassini.
+const { execFile, spawn } = require('child_process');
+const RUN_KEY = process.env.CASSINI_RUN_KEY /* tests only */ || 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', RUN_NAME = 'Cassini';
+const BG_EXE = path.join(BASE, 'Cassini-background.exe');
+const IS_BG = path.resolve(process.execPath).toLowerCase() === path.resolve(BG_EXE).toLowerCase();
+const STARTUP_OK = process.platform === 'win32' && !DEMO;
+const bgArgs = () => [...(sea ? [] : [path.join(__dirname, 'server.js')]), '--no-open', ...(BIND === '0.0.0.0' ? ['--lan'] : []), ...(HTTP_PORT !== 8642 ? ['--port', String(HTTP_PORT)] : [])];
+const bgCommand = () => [BG_EXE, ...bgArgs()].map((a) => `"${a}"`).join(' ');
+const reg = (a) => new Promise((resolve) => execFile('reg', a, { windowsHide: true }, (err, out) => resolve({ ok: !err, out: String(out || '') })));
+/** a copy of the running program that Windows starts without a console window (PE header "subsystem" set to Windows GUI) */
+function refreshBackgroundCopy() {
+  if (IS_BG) return;
+  const src = fs.statSync(process.execPath);
+  try { const cur = fs.statSync(BG_EXE); if (cur.size === src.size && cur.mtimeMs >= src.mtimeMs) return; } catch { /* not made yet */ }
+  const tmp = BG_EXE + '.new';
+  fs.copyFileSync(process.execPath, tmp);
+  const fd = fs.openSync(tmp, 'r+');
+  try {
+    const b = Buffer.alloc(4); fs.readSync(fd, b, 0, 4, 0x3C); const pe = b.readUInt32LE(0);
+    const sig = Buffer.alloc(4); fs.readSync(fd, sig, 0, 4, pe);
+    if (sig.toString('latin1') !== 'PE\0\0') throw new Error('not a Windows program');
+    fs.writeSync(fd, Buffer.from([2, 0]), 0, 2, pe + 24 + 68);   // optional header "Subsystem" = 2 (Windows GUI): no console window
+  } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, BG_EXE);
+}
+async function startupState() {
+  if (!STARTUP_OK) return { supported: false };
+  const q = await reg(['query', RUN_KEY, '/v', RUN_NAME]);
+  return { supported: true, enabled: q.ok && q.out.toLowerCase().includes(BG_EXE.toLowerCase()), background: IS_BG };
+}
+async function setStartup(on) {
+  if (on) { refreshBackgroundCopy(); return (await reg(['add', RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', bgCommand(), '/f'])).ok; }
+  const r = await reg(['delete', RUN_KEY, '/v', RUN_NAME, '/f']); return r.ok || !(await startupState()).enabled;
+}
+/** close everything down cleanly (history saved), then run `next` and exit */
+function shutdown(next) {
+  try { stopSource(); } catch { /* already stopped */ }
+  history.stop();
+  for (const c of clients) try { c.end(); } catch { /* gone */ }
+  server.close(() => { if (next) next(); process.exit(0); });
+  if (server.closeAllConnections) server.closeAllConnections();
+  setTimeout(() => { if (next) next(); process.exit(0); }, 3000).unref();
+}
+const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+// when a new version replaces the program, keep the copy Windows starts up to date
+if (STARTUP_OK && !IS_BG) startupState().then((s) => { if (s.enabled) try { refreshBackgroundCopy(); } catch (e) { console.warn('could not update the start-up copy:', e.message); } }).catch(() => {});
+
 // ---------------------------------------------------------------- device REST proxy (GET, read-only)
 const DEVICE_ENDPOINTS = new Set(['about', 'info', 'wifi', 'installation', 'sensei_stats', 'data_server_config',
   'data_server_status', 'data_routing', 'nmea2000_info', 'can', 'date_time', 'paths', 'data_logs', 'data_logging_config']);
@@ -370,6 +420,22 @@ const server = http.createServer((req, res) => {
     broadcast('clear', {});
     return json(res, 200, { ok: true });
   }
+  if (p === '/api/startup' && req.method === 'GET') return startupState().then((s) => json(res, 200, { ...s, local: isLocal(req) }));
+  if ((p === '/api/startup' || p === '/api/background' || p === '/api/stop') && req.method === 'POST') {
+    if (!isLocal(req)) return json(res, 403, { error: 'Only possible on the computer running Cassini' });
+    if (!STARTUP_OK && p !== '/api/stop') return json(res, 400, { error: 'Only available on Windows' });
+    if (p === '/api/stop') { json(res, 200, { ok: true }); return setTimeout(() => shutdown(), 200); }
+    if (p === '/api/background') {
+      if (IS_BG) return json(res, 400, { error: 'Cassini is already running in the background' });
+      try { refreshBackgroundCopy(); } catch (e) { return json(res, 500, { error: `Could not prepare the background copy: ${e.message}` }); }
+      json(res, 200, { ok: true });
+      return setTimeout(() => shutdown(() => spawn(BG_EXE, bgArgs(), { detached: true, stdio: 'ignore', cwd: BASE }).unref()), 200);
+    }
+    return readBody(req, 1024, async (b) => {
+      try { const ok = await setStartup(!!(b && b.enabled)); json(res, ok ? 200 : 500, ok ? await startupState() : { error: 'Windows did not accept the change' }); }
+      catch (e) { json(res, 500, { error: e.message }); }
+    });
+  }
   if (p === '/api/prefs' && req.method === 'GET') return json(res, 200, { prefs });
   if (p === '/api/prefs' && req.method === 'PUT') {
     return readBody(req, 262144, (b) => {
@@ -409,7 +475,7 @@ const server = http.createServer((req, res) => {
 server.listen(HTTP_PORT, BIND, () => {
   console.log(`Cassini is running at http://${BIND === '0.0.0.0' ? 'localhost' : BIND}:${HTTP_PORT}`);
   if (BIND === '0.0.0.0') console.log('LAN access enabled - open http://<this-computer-ip>:' + HTTP_PORT + ' from other devices');
-  console.log('Keep this window open while you use the dashboard. Close it (or press Ctrl+C) to stop.');
+  if (!IS_BG) console.log('Keep this window open while you use the dashboard. Close it (or press Ctrl+C) to stop.');
   startSource();
   if ((sea && !args.includes('--no-open')) || args.includes('--open')) {   // used by the packaged launcher: open the dashboard in the default browser
     const url = `http://localhost:${HTTP_PORT}`;
@@ -418,6 +484,15 @@ server.listen(HTTP_PORT, BIND, () => {
   }
 });
 server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    return http.get({ host: '127.0.0.1', port: HTTP_PORT, path: '/api/startup', timeout: 2000 }, (r) => {
+      r.resume();
+      if (r.statusCode !== 200) { console.error(`Port ${HTTP_PORT} is in use by another program. Start Cassini with --port <number> to use another port.`); process.exitCode = 1; return; }
+      console.log(`Cassini is already running. Opening the dashboard at http://localhost:${HTTP_PORT}`);
+      if ((sea && !args.includes('--no-open')) || args.includes('--open')) require('child_process').exec(process.platform === 'win32' ? `start "" "http://localhost:${HTTP_PORT}"` : `open "http://localhost:${HTTP_PORT}"`, () => {});
+      setTimeout(() => process.exit(0), 1500);
+    }).on('error', () => { console.error(`Port ${HTTP_PORT} is already in use. Start with --port <number>.`); process.exitCode = 1; });
+  }
   console.error(e.code === 'EADDRINUSE' ? `Port ${HTTP_PORT} is already in use - the dashboard may already be running. Open http://localhost:${HTTP_PORT} or start with --port <number>.` : `Could not start: ${e.message}`);
   process.exitCode = 1;
 });

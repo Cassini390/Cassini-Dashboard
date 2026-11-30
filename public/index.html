@@ -112,6 +112,16 @@
           <input type="file" id="importFile" accept="application/json,.json" hidden>
         </div>
       </fieldset>
+      <fieldset id="startupBox" hidden>
+        <legend>Start with Windows</legend>
+        <label class="swrow" style="border:0;margin:0;padding:0"><input type="checkbox" class="sw" id="startupOn"> Start Cassini when I sign in to Windows</label>
+        <p class="hint">It then runs in the background with no window and nothing on the taskbar. Open the dashboard in your browser at <span id="startupUrl">http://localhost:8642</span> (worth a bookmark), or double-click Cassini again.</p>
+        <p class="hint" id="startupState"></p>
+        <div class="row wrap">
+          <button type="button" class="btn" id="toBackground">Run in the background now</button>
+          <button type="button" class="btn" id="stopCassini">Stop Cassini</button>
+        </div>
+      </fieldset>
       <fieldset>
         <legend>Received data</legend>
         <p class="hint">Forgets everything received so far: values, engine, battery and tank instances, data sources, AIS targets, the track and the stored history charts. Use it before testing a new data stream. Your settings, alarms and custom names are kept.</p>

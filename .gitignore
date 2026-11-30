@@ -6,5 +6,7 @@ tile-cache/
 
 # build output (publish via Releases instead) and downloaded build tools
 dist/
+Cassini-background.exe
+Cassini-background.exe.new
 tools/
 node_modules/

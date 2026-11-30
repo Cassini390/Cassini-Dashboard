@@ -26,6 +26,7 @@ async function openSettings() {
   form.tileUrl.value = (settings.tiles && settings.tiles.url) || ''; form.tileAttr.value = (settings.tiles && settings.tiles.attribution) || '';
   $('#settingsError').hidden = true; $('#serverList').replaceChildren(); $('#testResult').hidden = true; syncMode();
   opened = { mode: form.mode.value, host: form.host.value, port: form.port.value, theme: settings.theme, brightness: settings.brightness };
+  refreshStartup();
   if (!dlg.open) dlg.showModal();
 }
 let opened = {};
@@ -137,3 +138,39 @@ $('#alarmAck').onclick = () => { alerts().forEach((x) => acked.add(alKey(x))); a
 $('#alarmView').onclick = () => show('alarms');
 // shared settings: take the bridge's copy if it has one, otherwise seed it from this browser
 fetch('/api/prefs').then((r) => r.json()).then((j) => { if (j.prefs) applyShared(j.prefs); else if (hadLocal) pushShared(); }).catch(() => {});
+
+// Start with Windows: only offered on the computer running Cassini (and only on Windows)
+async function refreshStartup() {
+  const box = $('#startupBox');
+  if (standalone) { box.hidden = true; return; }
+  try {
+    const s = await (await fetch('/api/startup')).json();
+    box.hidden = !(s.supported && s.local);
+    if (box.hidden) return;
+    $('#startupOn').checked = !!s.enabled;
+    $('#startupUrl').textContent = `http://localhost:${location.port || 80}`;
+    $('#toBackground').hidden = !!s.background;
+    $('#startupState').textContent = s.background ? 'Cassini is running in the background now.' : 'Cassini is running in a window now.';
+  } catch { box.hidden = true; }
+}
+$('#startupOn').onchange = async (e) => {
+  const on = e.target.checked;
+  try {
+    const r = await fetch('/api/startup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: on }) }), j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    toast(on ? 'Cassini will start in the background when you sign in to Windows.' : 'Cassini will no longer start with Windows.', 'good');
+  } catch (ex) { e.target.checked = !on; toast(`Could not change this: ${ex.message}`, 'bad'); }
+  refreshStartup();
+};
+$('#toBackground').onclick = async () => {
+  try {
+    const r = await fetch('/api/background', { method: 'POST' }), j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    dlg.close();
+    toast('Cassini is moving to the background. Its window will close and this page reconnects in a few seconds.', 'info', 10000);
+  } catch (ex) { toast(`Could not move Cassini to the background: ${ex.message}`, 'bad'); }
+};
+$('#stopCassini').onclick = async () => {
+  if (!window.confirm('Stop Cassini? The dashboard stops updating on every device until Cassini is started again.')) return;
+  try { await fetch('/api/stop', { method: 'POST' }); dlg.close(); toast('Cassini has stopped. Start it again from Cassini.exe (or by signing in, if it starts with Windows).', 'warn', 0); } catch { /* already stopped */ }
+};

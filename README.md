@@ -53,6 +53,17 @@ Give the exe its own folder: `config.json`, `prefs.json`, `history.json` and `ti
 next to it. The exe is not code-signed,
 so Windows SmartScreen will warn on first run until it is signed with a code-signing certificate.
 
+## Start with Windows
+
+On Windows, **Settings → Start with Windows** makes Cassini start when you sign in, running in the background with no
+window and nothing on the taskbar. It adds a `Cassini` entry to your own start-up programs (no administrator rights
+needed) that runs `Cassini-background.exe`: a copy of Cassini, kept next to its settings files, marked as a program
+with no window. Open the dashboard in a browser at `http://localhost:8642`, or double-click Cassini again: a second copy
+notices the first one, opens the dashboard and closes. The same section can move a Cassini running in a window to the
+background straight away, and **Stop Cassini** stops it. These controls only appear, and only work, on the computer
+running Cassini. When a new version is unzipped over the old one, the background copy is updated the next time
+Cassini is started normally.
+
 ## Three ways to get data
 
 | Source | How | Needs the bridge? |
