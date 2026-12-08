@@ -39,7 +39,7 @@ setInterval(() => { if (direct) conn.rate = wsRate; wsRate = 0; }, 1000);
 function connect() {
   if (standalone) return;   // opened from disk: there is no bridge to talk to
   const es = new EventSource('/events');
-  es.onopen = () => { bridgeUp = true; };
+  es.onopen = () => { bridgeUp = true; syncShared(); };   // (re)connected to Cassini: load its copy of the shared settings
   es.onerror = () => { bridgeUp = false; };
   es.addEventListener('status', (e) => {
     bridgeConn = JSON.parse(e.data); bridgeUp = true;

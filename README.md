@@ -58,11 +58,12 @@ so Windows SmartScreen will warn on first run until it is signed with a code-sig
 On Windows, **Settings → Start with Windows** makes Cassini start when you sign in, running in the background with no
 window and nothing on the taskbar. It adds a `Cassini` entry to your own start-up programs (no administrator rights
 needed) that runs `Cassini-background.exe`: a copy of Cassini, kept next to its settings files, marked as a program
-with no window. Open the dashboard in a browser at `http://localhost:8642`, or double-click Cassini again: a second copy
+with no window, whose only job is to start the installed Cassini in the background (so it never runs an old version
+after an update). Open the dashboard in a browser at `http://localhost:8642`, or double-click Cassini again: a second copy
 notices the first one, opens the dashboard and closes. The same section can move a Cassini running in a window to the
 background straight away, and **Stop Cassini** stops it. These controls only appear, and only work, on the computer
-running Cassini. When a new version is unzipped over the old one, the background copy is updated the next time
-Cassini is started normally.
+running Cassini, and they show which folder this copy keeps its settings, layout and history in. Starting a newer
+Cassini while an older one is running (for example after unzipping an update) stops the older one and takes its place.
 
 ## Three ways to get data
 
@@ -109,7 +110,9 @@ WebSocket separately; such a browser is moved over to Cassini's own connection t
 - **Alarm bar:** an active alarm shows on every page until acknowledged; critical alarms flash and can beep.
 - **Stale data:** a value dims when its data is overdue, then goes blank ("—") when it stops.
 - **Shared settings:** units, alarms, source priority, custom names and the My Dashboard layout are saved by
-  the bridge in `prefs.json`, so every device viewing the dashboard shares them. Export/import is in Settings.
+  the bridge in `prefs.json`, so every device viewing the dashboard shares them. A browser only ever sends changes
+  after it has loaded the bridge's copy, so an old copy kept in a browser can never overwrite it. Export/import is in
+  Settings; an imported file replaces the settings for every device.
   Theme, brightness, sound, the Map / Offline plot choice and the WebSocket source stay on each device.
 - **Clear all data:** Settings > Received data forgets everything received so far (values, engine, battery and
   tank instances, sources, AIS targets, the track and the stored history) on every connected device. Use it

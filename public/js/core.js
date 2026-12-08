@@ -66,12 +66,35 @@ const sharedSettings = () => Object.fromEntries(Object.entries(settings).filter(
 const hadLocal = (() => { try { return !!localStorage.getItem('w2k.settings'); } catch { return false; } })();
 let pushTimer = 0;
 const saveLocal = () => { try { localStorage.setItem('w2k.settings', JSON.stringify(settings)); } catch { /* private mode */ } };
-const pushShared = () => fetch('/api/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Client': clientId }, body: JSON.stringify(sharedSettings()) }).catch(() => {});
 if (settings.shallow != null) { if (!settings.alarms.shallow) settings.alarms.shallow = { value: settings.shallow }; delete settings.shallow; }   // migrate old setting
-// Only push when a shared setting really changed. Otherwise two open dashboards can echo each other's settings for ever,
-// each push making the other rebuild its pages.
-let lastShared = null;
-const saveSettings = () => { saveLocal(); clearTimeout(pushTimer); pushTimer = setTimeout(() => { const now = JSON.stringify(sharedSettings()); if (now === lastShared) return; lastShared = now; pushShared(); }, 400); };
+// Shared settings live in Cassini (the bridge); this browser keeps a copy. Rules, so that no browser can put back an old layout:
+//  - nothing is sent until this page has loaded Cassini's copy (a browser's old copy must never overwrite it, e.g. when
+//    Cassini is still starting up and slow to answer);
+//  - a change is sent only if it differs from what Cassini last had (two open dashboards must not echo each other), and it
+//    is sent again until Cassini has it;
+//  - after reconnecting to Cassini (e.g. it restarted) the page loads Cassini's copy again, unless it has changes Cassini
+//    has not received yet, which are then sent.
+let lastShared = null, sharedReady = false, pushing = false;
+async function pushShared() {
+  if (standalone || !sharedReady || pushing) return;
+  const now = JSON.stringify(sharedSettings());
+  if (now === lastShared) return;
+  pushing = true;
+  try { const r = await fetch('/api/prefs', { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Client': clientId }, body: now }); if (r.ok) lastShared = now; } catch { /* Cassini not reachable */ }
+  pushing = false;
+  if (JSON.stringify(sharedSettings()) !== lastShared) { clearTimeout(pushTimer); pushTimer = setTimeout(pushShared, lastShared === now ? 400 : 5000); }   // changed meanwhile, or not delivered: try again
+}
+const saveSettings = () => { saveLocal(); clearTimeout(pushTimer); pushTimer = setTimeout(pushShared, 400); };
+/** load Cassini's copy of the shared settings: when the page connects to Cassini, and whenever it reconnects */
+function syncShared() {
+  if (standalone) return;
+  fetch('/api/prefs', { cache: 'no-store' }).then((r) => r.json()).then((j) => {
+    const unsent = sharedReady && JSON.stringify(sharedSettings()) !== lastShared;
+    sharedReady = true;
+    if (unsent || !j.prefs) return pushShared();   // changes Cassini has not got yet, or Cassini has no settings yet (first run)
+    applyShared(j.prefs);
+  }).catch(() => {});
+}
 /** replace the shared part of the settings (from the bridge, another device, or an imported file) */
 function applyShared(p) {
   if (!p || typeof p !== 'object') return;

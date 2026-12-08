@@ -75,7 +75,7 @@ $('#importFile').onchange = async (e) => {
   try {
     const j = JSON.parse(await file.text());
     if (!['cassini', 'w2k-dashboard'].includes(j.app) || !j.settings || typeof j.settings !== 'object') throw new Error('not a dashboard settings file');
-    applyShared(j.settings); saveSettings(); dlg.returnValue = 'saved'; dlg.close();
+    applyShared(j.settings); lastShared = null; saveSettings(); dlg.returnValue = 'saved'; dlg.close();   // and send it to Cassini, so every device (and the next refresh) gets it
     toast('Settings imported: units, alarms, source priority and dashboard layout replaced.', 'good');
   } catch (ex) { const err = $('#settingsError'); err.textContent = `Could not import that file (${ex.message}).`; err.hidden = false; }
 };
@@ -136,8 +136,6 @@ form.addEventListener('submit', async (e) => {
 });
 $('#alarmAck').onclick = () => { alerts().forEach((x) => acked.add(alKey(x))); alertAt = 0; render(); };
 $('#alarmView').onclick = () => show('alarms');
-// shared settings: take the bridge's copy if it has one, otherwise seed it from this browser
-fetch('/api/prefs').then((r) => r.json()).then((j) => { if (j.prefs) applyShared(j.prefs); else if (hadLocal) pushShared(); }).catch(() => {});
 
 // Start with Windows: only offered on the computer running Cassini (and only on Windows)
 async function refreshStartup() {
@@ -150,7 +148,9 @@ async function refreshStartup() {
     $('#startupOn').checked = !!s.enabled;
     $('#startupUrl').textContent = `http://localhost:${location.port || 80}`;
     $('#toBackground').hidden = !!s.background;
-    $('#startupState').textContent = s.background ? 'Cassini is running in the background now.' : 'Cassini is running in a window now.';
+    $('#startupState').textContent = (s.background ? 'Cassini is running in the background now.' : 'Cassini is running in a window now.')
+      + (s.other ? ` Start with Windows is currently set up for another copy of Cassini, in ${s.other}: switch it on here to use this copy instead.` : '');
+    $('#startupFolder').textContent = s.folder ? `This copy keeps its settings, layout and history in ${s.folder}` : '';
   } catch { box.hidden = true; }
 }
 $('#startupOn').onchange = async (e) => {

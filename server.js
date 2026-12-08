@@ -25,6 +25,13 @@ const N2K = require('./public/n2k.js');
 const { History } = require('./history');
 
 const args = process.argv.slice(2);
+// Start with Windows: Windows runs Cassini-background.exe (a windowless copy of Cassini) as "--run <program> <arguments>".
+// It only starts the installed Cassini without a window and exits, so the copy never needs to match the installed version.
+if (args[0] === '--run' && args[1]) {
+  require('child_process').spawn(args[1], args.slice(2), { detached: true, windowsHide: true, stdio: 'ignore', cwd: path.dirname(args[1]) }).unref();
+  process.exit(0);
+}
+const APP_VERSION = '2026.12.07';   // a newer Cassini started while an older one runs takes over from it
 const argVal = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const HTTP_PORT = parseInt(argVal('--port', process.env.PORT || '8642'), 10);
 const BIND = args.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
@@ -234,20 +241,23 @@ function readBody(req, limit, cb) {
 }
 
 // ---------------------------------------------------------------- Start with Windows (Windows only)
-// Cassini can add itself to the programs Windows starts when this user signs in. It then runs with no window and nothing on
-// the taskbar: a copy of this program marked as a windowless application (Cassini-background.exe, next to the settings files)
-// is started instead. The dashboard's Settings switch this on and off and can stop Cassini.
+// Cassini can add itself to the programs Windows starts when this user signs in, running with no window and nothing on the
+// taskbar. Windows can only start a program without a window if the program is marked as windowless, so a copy of this
+// program marked that way (Cassini-background.exe, next to the settings files) is what Windows starts: it launches the
+// installed Cassini in the background (--background) and exits. The dashboard's Settings switch this on and off and can
+// stop Cassini.
 const { execFile, spawn } = require('child_process');
 const RUN_KEY = process.env.CASSINI_RUN_KEY /* tests only */ || 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', RUN_NAME = 'Cassini';
 const BG_EXE = path.join(BASE, 'Cassini-background.exe');
-const IS_BG = path.resolve(process.execPath).toLowerCase() === path.resolve(BG_EXE).toLowerCase();
+const IS_BG = args.includes('--background');
 const STARTUP_OK = process.platform === 'win32' && !DEMO;
-const bgArgs = () => [...(sea ? [] : [path.join(__dirname, 'server.js')]), '--no-open', ...(BIND === '0.0.0.0' ? ['--lan'] : []), ...(HTTP_PORT !== 8642 ? ['--port', String(HTTP_PORT)] : [])];
-const bgCommand = () => [BG_EXE, ...bgArgs()].map((a) => `"${a}"`).join(' ');
+const bgArgs = (lan = BIND === '0.0.0.0', port = HTTP_PORT) => [...(sea ? [] : [path.join(__dirname, 'server.js')]), '--no-open', '--background', ...(lan ? ['--lan'] : []), ...(port !== 8642 ? ['--port', String(port)] : [])];
+// (the zip version runs node.exe with a script, so its copy is given the script first, then --run)
+const bgCommand = (lan, port) => [BG_EXE, ...(sea ? [] : [path.join(__dirname, 'server.js')]), '--run', process.execPath, ...bgArgs(lan, port)].map((a) => `"${a}"`).join(' ');
+const startBackground = () => spawn(process.execPath, bgArgs(), { detached: true, windowsHide: true, stdio: 'ignore', cwd: BASE }).unref();
 const reg = (a) => new Promise((resolve) => execFile('reg', a, { windowsHide: true }, (err, out) => resolve({ ok: !err, out: String(out || '') })));
 /** a copy of the running program that Windows starts without a console window (PE header "subsystem" set to Windows GUI) */
 function refreshBackgroundCopy() {
-  if (IS_BG) return;
   const src = fs.statSync(process.execPath);
   try { const cur = fs.statSync(BG_EXE); if (cur.size === src.size && cur.mtimeMs >= src.mtimeMs) return; } catch { /* not made yet */ }
   const tmp = BG_EXE + '.new';
@@ -264,7 +274,16 @@ function refreshBackgroundCopy() {
 async function startupState() {
   if (!STARTUP_OK) return { supported: false };
   const q = await reg(['query', RUN_KEY, '/v', RUN_NAME]);
-  return { supported: true, enabled: q.ok && q.out.toLowerCase().includes(BG_EXE.toLowerCase()), background: IS_BG };
+  const entry = q.ok ? (/REG_SZ\s+(.*)/.exec(q.out) || [])[1] || '' : '';
+  const mine = entry.toLowerCase().includes(BG_EXE.toLowerCase());
+  const other = entry && !mine ? (/^"([^"]+)"/.exec(entry) || [])[1] || entry : null;   // set up for a Cassini in another folder
+  return { supported: true, enabled: mine, background: IS_BG, folder: BASE, other: other ? path.dirname(other) : null, entry };
+}
+/** keep the start-up entry in the current form (older versions started Cassini-background.exe as Cassini itself) */
+async function upgradeStartupEntry(s) {
+  if (!s.enabled || s.entry === bgCommand(/"--lan"/.test(s.entry), parseInt((/"--port" "(\d+)"/.exec(s.entry) || [])[1] || '8642', 10))) return;
+  const port = parseInt((/"--port" "(\d+)"/.exec(s.entry) || [])[1] || '8642', 10);
+  await reg(['add', RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', bgCommand(/"--lan"/.test(s.entry), port), '/f']);
 }
 async function setStartup(on) {
   if (on) { refreshBackgroundCopy(); return (await reg(['add', RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', bgCommand(), '/f'])).ok; }
@@ -280,8 +299,9 @@ function shutdown(next) {
   setTimeout(() => { if (next) next(); process.exit(0); }, 3000).unref();
 }
 const isLocal = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-// when a new version replaces the program, keep the copy Windows starts up to date
-if (STARTUP_OK && !IS_BG) startupState().then((s) => { if (s.enabled) try { refreshBackgroundCopy(); } catch (e) { console.warn('could not update the start-up copy:', e.message); } }).catch(() => {});
+// keep the start-up copy and entry up to date (a new version unzipped over an old one). Called once this Cassini is running,
+// so no older copy can still be using the file.
+const updateStartup = () => { if (STARTUP_OK) startupState().then(async (s) => { if (!s.enabled) return; try { refreshBackgroundCopy(); } catch (e) { console.warn('could not update the start-up copy:', e.message); } await upgradeStartupEntry(s); }).catch(() => {}); };
 
 // ---------------------------------------------------------------- device REST proxy (GET, read-only)
 const DEVICE_ENDPOINTS = new Set(['about', 'info', 'wifi', 'installation', 'sensei_stats', 'data_server_config',
@@ -420,16 +440,15 @@ const server = http.createServer((req, res) => {
     broadcast('clear', {});
     return json(res, 200, { ok: true });
   }
-  if (p === '/api/startup' && req.method === 'GET') return startupState().then((s) => json(res, 200, { ...s, local: isLocal(req) }));
+  if (p === '/api/startup' && req.method === 'GET') return startupState().then((s) => json(res, 200, { ...s, entry: undefined, folder: isLocal(req) ? s.folder : undefined, other: isLocal(req) ? s.other : undefined, local: isLocal(req), version: APP_VERSION }));
   if ((p === '/api/startup' || p === '/api/background' || p === '/api/stop') && req.method === 'POST') {
     if (!isLocal(req)) return json(res, 403, { error: 'Only possible on the computer running Cassini' });
     if (!STARTUP_OK && p !== '/api/stop') return json(res, 400, { error: 'Only available on Windows' });
     if (p === '/api/stop') { json(res, 200, { ok: true }); return setTimeout(() => shutdown(), 200); }
     if (p === '/api/background') {
       if (IS_BG) return json(res, 400, { error: 'Cassini is already running in the background' });
-      try { refreshBackgroundCopy(); } catch (e) { return json(res, 500, { error: `Could not prepare the background copy: ${e.message}` }); }
       json(res, 200, { ok: true });
-      return setTimeout(() => shutdown(() => spawn(BG_EXE, bgArgs(), { detached: true, stdio: 'ignore', cwd: BASE }).unref()), 200);
+      return setTimeout(() => shutdown(startBackground), 200);
     }
     return readBody(req, 1024, async (b) => {
       try { const ok = await setStartup(!!(b && b.enabled)); json(res, ok ? 200 : 500, ok ? await startupState() : { error: 'Windows did not accept the change' }); }
@@ -477,20 +496,33 @@ server.listen(HTTP_PORT, BIND, () => {
   if (BIND === '0.0.0.0') console.log('LAN access enabled - open http://<this-computer-ip>:' + HTTP_PORT + ' from other devices');
   if (!IS_BG) console.log('Keep this window open while you use the dashboard. Close it (or press Ctrl+C) to stop.');
   startSource();
+  updateStartup();
   if ((sea && !args.includes('--no-open')) || args.includes('--open')) {   // used by the packaged launcher: open the dashboard in the default browser
     const url = `http://localhost:${HTTP_PORT}`;
     const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
     require('child_process').exec(cmd, () => {});
   }
 });
+let takeover = 0;   // retries left while an older Cassini shuts down
 server.on('error', (e) => {
   if (e.code === 'EADDRINUSE') {
+    if (takeover) return setTimeout(() => takeover-- > 0 ? server.listen(HTTP_PORT, BIND) : (console.error('The older Cassini did not stop.'), process.exit(1)), 1000);
     return http.get({ host: '127.0.0.1', port: HTTP_PORT, path: '/api/startup', timeout: 2000 }, (r) => {
-      r.resume();
+      let body = ''; r.setEncoding('utf8'); r.on('data', (d) => { body += d; });
+      r.on('end', () => {
       if (r.statusCode !== 200) { console.error(`Port ${HTTP_PORT} is in use by another program. Start Cassini with --port <number> to use another port.`); process.exitCode = 1; return; }
+      let other = {}; try { other = JSON.parse(body); } catch { /* not Cassini */ }
+      if (!other.version || other.version < APP_VERSION) {   // an older Cassini: stop it and take its place
+        console.log('An older version of Cassini is running. Stopping it and starting this version...');
+        takeover = 10;
+        const q = http.request({ host: '127.0.0.1', port: HTTP_PORT, path: '/api/stop', method: 'POST', timeout: 3000 }, (s) => { s.resume(); setTimeout(() => server.listen(HTTP_PORT, BIND), 1500); });
+        q.on('error', () => setTimeout(() => server.listen(HTTP_PORT, BIND), 1500)); q.end();
+        return;
+      }
       console.log(`Cassini is already running. Opening the dashboard at http://localhost:${HTTP_PORT}`);
       if ((sea && !args.includes('--no-open')) || args.includes('--open')) require('child_process').exec(process.platform === 'win32' ? `start "" "http://localhost:${HTTP_PORT}"` : `open "http://localhost:${HTTP_PORT}"`, () => {});
       setTimeout(() => process.exit(0), 1500);
+      });
     }).on('error', () => { console.error(`Port ${HTTP_PORT} is already in use. Start with --port <number>.`); process.exitCode = 1; });
   }
   console.error(e.code === 'EADDRINUSE' ? `Port ${HTTP_PORT} is already in use - the dashboard may already be running. Open http://localhost:${HTTP_PORT} or start with --port <number>.` : `Could not start: ${e.message}`);
