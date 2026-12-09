@@ -51,3 +51,5 @@ function migrateDirectWs() {
       .then((r) => { if (r.ok) toast(`Cassini now connects to the gateway's WebSocket (${host}) itself, so stored history comes from the same data.`, 'info', 12000); });
   }).catch(() => {});
 }
+
+window.CASSINI_READY = true;   // checked by the page's own recovery script (index.html)

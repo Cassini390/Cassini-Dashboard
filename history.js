@@ -8,7 +8,7 @@
  *   coarse tier : 10-minute averages, kept for 30 days
  *   hourly tier : 1-hour averages, kept for 90 days
  *
- * Saved to history.json every 10 minutes and on shutdown (not in --demo mode).
+ * Saved to history.json every 2 minutes and on shutdown (not in --demo mode).
  */
 'use strict';
 const fs = require('fs');
@@ -16,6 +16,8 @@ const fs = require('fs');
 const FINE_MS = 30000, FINE_KEEP = 24 * 3600000;
 const COARSE_MS = 600000, COARSE_KEEP = 30 * 24 * 3600000;
 const HOUR_MS = 3600000, HOURLY_KEEP = 90 * 24 * 3600000;
+// Saved every 2 minutes as well as on a clean stop: a background Cassini is simply ended when Windows shuts down.
+const SAVE_MS = 2 * 60000;
 const RANGES = { live: 30 * 60000, '24h': 24 * 3600000, '7d': 7 * 24 * 3600000, '30d': 30 * 24 * 3600000, '90d': 90 * 24 * 3600000 };
 /** which stored tier holds a period: 30 s samples up to a day, 10-minute averages up to 30 days, hourly beyond */
 const tierFor = (h, ms) => (ms <= FINE_KEEP ? h.fine : ms <= COARSE_KEEP ? withRecent(h.coarse, h.fine, COARSE_MS) : withRecent(h.hourly, withRecent(h.coarse, h.fine, COARSE_MS), HOUR_MS));
@@ -54,7 +56,7 @@ class History {
     this.clear();
     this.put = this.put.bind(this);
     this.timers = [setInterval(() => this.tick(), FINE_MS)];
-    if (this.persist) { this.load(); this.timers.push(setInterval(() => this.save(), COARSE_MS)); }
+    if (this.persist) { this.load(); this.timers.push(setInterval(() => this.save(), SAVE_MS)); }
   }
 
   clear(tag = '') {
@@ -154,7 +156,10 @@ class History {
 
   save() {
     if (!this.persist) return;
-    try { fs.writeFileSync(this.file, JSON.stringify({ version: 1, tag: this.tag, fine: this.fine, coarse: this.coarse, hourly: this.hourly })); } catch (e) { console.warn('could not save history:', e.message); }
+    try {   // to a new file first, then swapped in, so a shutdown while saving cannot leave a damaged history.json
+      fs.writeFileSync(this.file + '.tmp', JSON.stringify({ version: 1, tag: this.tag, fine: this.fine, coarse: this.coarse, hourly: this.hourly }));
+      fs.renameSync(this.file + '.tmp', this.file);
+    } catch (e) { console.warn('could not save history:', e.message); }
   }
 
   load() {

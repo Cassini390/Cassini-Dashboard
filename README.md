@@ -125,7 +125,9 @@ WebSocket separately; such a browser is moved over to Cassini's own connection t
   part, and the line breaks where nothing was recorded. Hover over a chart (or tap it) to read the time and value, and use the download
   icon to save what it shows as a CSV file.
   Charts draw the matching alarm thresholds from the Alarms page as dashed lines (labelled e.g. "Low alarm 15"), and percentages use a 0-100 % scale. The Track
-  history card loads the stored track and draws it on the chart. History is cleared when the data source changes.
+  history card loads the stored track and draws it on the chart. History is cleared when the data source changes. The bridge records
+  whether or not any browser is open, and saves the history every 2 minutes (a background Cassini is simply ended when
+  Windows shuts down, so at most the last 2 minutes can be lost); older readings are dropped as they pass out of each period.
 - **Map tiles:** the bridge fetches each map tile once and keeps it in `tile-cache/`, so areas you have
   already viewed keep working with no internet. Only viewed tiles are stored. Settings > Map tiles accepts another
   provider's tile address and credit if you do not want to use OpenStreetMap. The cache folder is safe to delete.

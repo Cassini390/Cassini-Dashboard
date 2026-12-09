@@ -31,7 +31,7 @@ if (args[0] === '--run' && args[1]) {
   require('child_process').spawn(args[1], args.slice(2), { detached: true, windowsHide: true, stdio: 'ignore', cwd: path.dirname(args[1]) }).unref();
   process.exit(0);
 }
-const APP_VERSION = '2026.12.07';   // a newer Cassini started while an older one runs takes over from it
+const APP_VERSION = '2026.12.09';   // a newer Cassini started while an older one runs takes over from it
 const argVal = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const HTTP_PORT = parseInt(argVal('--port', process.env.PORT || '8642'), 10);
 const BIND = args.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
@@ -43,6 +43,9 @@ const BASE = sea ? path.dirname(process.execPath) : __dirname;
 const PUBLIC = path.join(__dirname, 'public');
 const CONFIG_FILE = path.join(BASE, 'config.json');
 const HOST_RE = /^[a-zA-Z0-9]([a-zA-Z0-9.\-]{0,253})$/;
+
+/** write a file so that it is never left half-written (e.g. if Windows shuts down while saving): new file, then swap it in */
+function writeAtomic(file, text) { fs.writeFileSync(file + '.tmp', text); fs.renameSync(file + '.tmp', file); }
 
 // ---------------------------------------------------------------- config
 let config = { mode: 'sim', host: '192.168.4.1', port: 60002 };
@@ -419,7 +422,7 @@ const server = http.createServer((req, res) => {
       try { v = validateConfig(JSON.parse(body)); } catch { v = 'invalid JSON'; }
       if (typeof v === 'string') return json(res, 400, { error: v });
       config = v;
-      if (!DEMO) try { fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2)); } catch (e) { console.warn('could not save config:', e.message); }
+      if (!DEMO) try { writeAtomic(CONFIG_FILE, JSON.stringify(config, null, 2)); } catch (e) { console.warn('could not save config:', e.message); }
       startSource();
       json(res, 200, { config, status: publicStatus() });
     });
@@ -440,7 +443,7 @@ const server = http.createServer((req, res) => {
     broadcast('clear', {});
     return json(res, 200, { ok: true });
   }
-  if (p === '/api/startup' && req.method === 'GET') return startupState().then((s) => json(res, 200, { ...s, entry: undefined, folder: isLocal(req) ? s.folder : undefined, other: isLocal(req) ? s.other : undefined, local: isLocal(req), version: APP_VERSION }));
+  if (p === '/api/startup' && req.method === 'GET') return startupState().then((s) => json(res, 200, { ...s, entry: undefined, folder: isLocal(req) ? BASE : undefined, other: isLocal(req) ? s.other : undefined, local: isLocal(req), version: APP_VERSION }));
   if ((p === '/api/startup' || p === '/api/background' || p === '/api/stop') && req.method === 'POST') {
     if (!isLocal(req)) return json(res, 403, { error: 'Only possible on the computer running Cassini' });
     if (!STARTUP_OK && p !== '/api/stop') return json(res, 400, { error: 'Only available on Windows' });
@@ -460,7 +463,7 @@ const server = http.createServer((req, res) => {
     return readBody(req, 262144, (b) => {
       if (!b || typeof b !== 'object' || Array.isArray(b)) return json(res, 400, { error: 'preferences must be a JSON object' });
       prefs = b;
-      if (!DEMO) try { fs.writeFileSync(PREFS_FILE, JSON.stringify(prefs, null, 2)); } catch (e) { console.warn('could not save prefs:', e.message); }
+      if (!DEMO) try { writeAtomic(PREFS_FILE, JSON.stringify(prefs, null, 2)); } catch (e) { console.warn('could not save prefs:', e.message); }
       broadcast('prefs', { from: String(req.headers['x-client'] || ''), prefs });
       json(res, 200, { ok: true });
     });

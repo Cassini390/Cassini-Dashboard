@@ -130,6 +130,7 @@
           <button type="button" class="btn" id="clearDataBtn">Clear all data</button>
         </div>
       </fieldset>
+      <p class="hint" id="aboutLine"></p>
       <p class="error" id="settingsError" hidden></p>
       <div class="actions">
         <button type="button" class="btn ghost" id="settingsCancel">Cancel</button>
@@ -154,5 +155,18 @@
   <script src="js/connection.js"></script>
   <script src="js/settings-dialog.js"></script>
   <script src="js/main.js"></script>
+  <script>
+    // When Windows starts, the browser may restore this tab before Cassini is running: the page then appears without its
+    // styles and scripts (a large logo and "Starting..."). Wait for Cassini and reload. (This script is part of the page,
+    // so it runs even when nothing else could be loaded.)
+    window.addEventListener('load', function () {
+      var styled = getComputedStyle(document.documentElement).getPropertyValue('--bg') !== '';
+      if (window.CASSINI_READY && styled) return;
+      document.body.innerHTML = '<p style="font:16px/1.5 system-ui,sans-serif;margin:40px;color:#555">Waiting for Cassini to start&hellip;<br>This page will open by itself.</p>';
+      (function retry() {
+        fetch('/api/startup', { cache: 'no-store' }).then(function (r) { if (r.ok) location.reload(); else setTimeout(retry, 2000); }, function () { setTimeout(retry, 2000); });
+      })();
+    });
+  </script>
 </body>
 </html>

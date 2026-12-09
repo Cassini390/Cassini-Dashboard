@@ -10,3 +10,6 @@ Cassini-background.exe
 Cassini-background.exe.new
 tools/
 node_modules/
+history.json.tmp
+prefs.json.tmp
+config.json.tmp

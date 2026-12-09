@@ -140,9 +140,10 @@ $('#alarmView').onclick = () => show('alarms');
 // Start with Windows: only offered on the computer running Cassini (and only on Windows)
 async function refreshStartup() {
   const box = $('#startupBox');
-  if (standalone) { box.hidden = true; return; }
+  if (standalone) { box.hidden = true; $('#aboutLine').textContent = 'Opened from a file: no Cassini program is running.'; return; }
   try {
     const s = await (await fetch('/api/startup')).json();
+    $('#aboutLine').textContent = `Cassini version ${s.version || '(older)'}${s.folder ? ` · settings, layout and history are kept in ${s.folder}` : ''}`;
     box.hidden = !(s.supported && s.local);
     if (box.hidden) return;
     $('#startupOn').checked = !!s.enabled;
