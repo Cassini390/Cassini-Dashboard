@@ -31,7 +31,7 @@ if (args[0] === '--run' && args[1]) {
   require('child_process').spawn(args[1], args.slice(2), { detached: true, windowsHide: true, stdio: 'ignore', cwd: path.dirname(args[1]) }).unref();
   process.exit(0);
 }
-const APP_VERSION = '2026.12.09';   // a newer Cassini started while an older one runs takes over from it
+const APP_VERSION = '2026.12.14';   // a newer Cassini started while an older one runs takes over from it
 const argVal = (name, def) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : def; };
 const HTTP_PORT = parseInt(argVal('--port', process.env.PORT || '8642'), 10);
 const BIND = args.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
@@ -39,7 +39,25 @@ const BIND = args.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
 // and settings are kept next to the .exe.
 let sea = null;
 try { const s = require('node:sea'); if (s.isSea()) sea = s; } catch { /* plain Node.js */ }
-const BASE = sea ? path.dirname(process.execPath) : __dirname;
+const APP_DIR = sea ? path.dirname(process.execPath) : __dirname;
+// Settings, layout, history, map tiles and the start-up copy are kept next to the program when that folder can be written
+// to (a portable folder, e.g. Documents\Cassini). Folders such as C:\Program Files cannot be written to by normal programs,
+// so then they are kept in the user's own app-data folder instead (%LOCALAPPDATA%\Cassini), starting from any files
+// already next to the program. --data <folder> chooses the folder.
+const canWrite = (dir) => { const p = path.join(dir, `.cassini-write-test-${process.pid}`); try { fs.writeFileSync(p, ''); fs.unlinkSync(p); return true; } catch { return false; } };
+function chooseDataDir() {
+  const asked = (() => { const i = args.indexOf('--data'); return i >= 0 && args[i + 1] ? path.resolve(args[i + 1]) : null; })();
+  if (asked) { fs.mkdirSync(asked, { recursive: true }); return asked; }
+  if (canWrite(APP_DIR)) return APP_DIR;
+  const own = path.join(process.env.LOCALAPPDATA || (process.platform === 'win32' ? path.join(require('os').homedir(), 'AppData', 'Local') : path.join(require('os').homedir(), '.local', 'share')), 'Cassini');
+  fs.mkdirSync(own, { recursive: true });
+  for (const f of ['config.json', 'prefs.json', 'history.json']) {
+    const from = path.join(APP_DIR, f), to = path.join(own, f);
+    if (fs.existsSync(from) && !fs.existsSync(to)) try { fs.copyFileSync(from, to); } catch { /* unreadable: start afresh */ }
+  }
+  return own;
+}
+const BASE = chooseDataDir();
 const PUBLIC = path.join(__dirname, 'public');
 const CONFIG_FILE = path.join(BASE, 'config.json');
 const HOST_RE = /^[a-zA-Z0-9]([a-zA-Z0-9.\-]{0,253})$/;
@@ -278,7 +296,7 @@ async function startupState() {
   if (!STARTUP_OK) return { supported: false };
   const q = await reg(['query', RUN_KEY, '/v', RUN_NAME]);
   const entry = q.ok ? (/REG_SZ\s+(.*)/.exec(q.out) || [])[1] || '' : '';
-  const mine = entry.toLowerCase().includes(BG_EXE.toLowerCase());
+  const mine = [BG_EXE, path.join(APP_DIR, 'Cassini-background.exe')].some((x) => entry.toLowerCase().includes(x.toLowerCase()));
   const other = entry && !mine ? (/^"([^"]+)"/.exec(entry) || [])[1] || entry : null;   // set up for a Cassini in another folder
   return { supported: true, enabled: mine, background: IS_BG, folder: BASE, other: other ? path.dirname(other) : null, entry };
 }
@@ -496,6 +514,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(HTTP_PORT, BIND, () => {
   console.log(`Cassini is running at http://${BIND === '0.0.0.0' ? 'localhost' : BIND}:${HTTP_PORT}`);
+  if (BASE !== APP_DIR) console.log(`Settings, layout and history are kept in ${BASE} (the program's own folder cannot be written to).`);
   if (BIND === '0.0.0.0') console.log('LAN access enabled - open http://<this-computer-ip>:' + HTTP_PORT + ' from other devices');
   if (!IS_BG) console.log('Keep this window open while you use the dashboard. Close it (or press Ctrl+C) to stop.');
   startSource();
